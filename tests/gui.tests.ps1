@@ -11,7 +11,8 @@ $source = Get-Content -LiteralPath $path -Raw
 $xamlMatch = [regex]::Match($source, "(?s)\[xml\]\`$xaml = @'\r?\n(.*?)\r?\n'@")
 if (-not $xamlMatch.Success) { throw 'XAML was not found.' }
 [xml]$xaml = $xamlMatch.Groups[1].Value
-foreach ($name in @('Mode', 'ServerOU', 'GroupOU', 'LocalGroup', 'GroupTemplate', 'GpoTemplate',
+foreach ($name in @('Mode', 'ServerOU', 'GroupOU', 'BrowseServerOU', 'BrowseGroupOU', 'EditorBrowseServerOU',
+        'EditorBrowseGroupOU', 'LocalGroup', 'GroupTemplate', 'GpoTemplate',
         'RepairServer', 'ConfigFile', 'Browse', 'ConfigSummary', 'EditSelected', 'JobsGrid', 'EditorPath',
         'EditorNew', 'EditorOpen', 'EditorSave', 'EditorSaveAs', 'AddJob', 'RemoveJob', 'LogFile', 'Output', 'Preview', 'Apply', 'Status')) {
     if (-not $xaml.SelectSingleNode("//*[@Name='$name']")) { throw "Missing XAML control $name." }
