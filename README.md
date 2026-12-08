@@ -24,9 +24,10 @@ On Windows, start the separate launcher in an STA session:
 powershell.exe -STA -File .\Create-ADgroupAndGPO-GUI.ps1
 ```
 
-Keep the GUI script and `ADGroupGpo.Configuration.ps1` next to
-`Create-ADgroupAndGPO.ps1`. The same RSAT modules and AD permissions are
-required. Enter the single-OU parameters on the first tab, or select an
+Keep the GUI script, `ADGroupGpo.Configuration.ps1` and
+`ADGroupGpo.OuPicker.ps1` next to `Create-ADgroupAndGPO.ps1`. The same RSAT
+modules and AD permissions are required. Enter the single-OU parameters on the
+first tab, or select an
 existing JSON/XML jobs file on the second tab to see a summary of its jobs.
 The transcript path can be changed or cleared to disable it.
 
@@ -37,6 +38,15 @@ the file on the JSON/XML tab; switch to that tab to run it. Unsaved editor
 changes are not run. Saving rewrites the file, so original formatting and XML
 comments are not preserved. The editor warns before discarding changes or
 overwriting an opened file changed externally.
+
+Use **Browse OUs** on the Single OU tab to select a computer or group OU from
+the current domain's tree. In the job editor, select a row and use **Choose
+computer OU** or **Choose group OU** to fill that row. The picker reads OUs
+from the current domain's PDC emulator using your current credentials; it
+requires AD connectivity and permission to read the directory. Only OU nodes
+are selectable, and the selected distinguished name is inserted into the
+field. You can still type a DN or GUID manually. Save the job file before
+running it; canceling the picker leaves the field unchanged.
 
 Select **Preview (WhatIf)** to inspect the proposed actions without changes,
 then **Apply changes** and confirm to run them. The backend runs in a separate
