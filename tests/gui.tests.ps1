@@ -47,7 +47,17 @@ try {
     @'
 [CmdletBinding(SupportsShouldProcess)]
 param($ServerOU, $GroupOU, $LocalGroup, $GroupNameTemplate, $GpoNameTemplate, $RepairServer, $ConfigFile, $LogFile)
-if ($ServerOU -eq 'FAIL') { throw 'Mock backend failure' }
+if ($ServerOU -eq 'STREAMS') {
+    Write-Progress -Activity 'Loading mock module' -PercentComplete 50
+    Write-Host 'Mock host message'
+    Write-Warning 'Mock warning'
+    $PSCmdlet.ShouldProcess('Mock server', 'Mock operation') | Out-Null
+    return
+}
+if ($ServerOU -eq 'FAIL') {
+    Write-Warning 'Mock failure detail'
+    throw 'Mock backend failure'
+}
 [pscustomobject]@{
     ServerOU = $ServerOU
     GroupOU = $GroupOU
@@ -128,11 +138,26 @@ if ($ServerOU -eq 'FAIL') { throw 'Mock backend failure' }
     $controls.ServerOU.Text = 'FAIL'
     $encoded = New-BackendCommand (Get-RunArguments $false)
     $errorFile = Join-Path $temp 'error.txt'
+    $outputFile = Join-Path $temp 'output.txt'
     $process = Start-Process -FilePath $executable -Wait -PassThru `
         -ArgumentList @('-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded) `
-        -RedirectStandardError $errorFile
-    if ($process.ExitCode -eq 0 -or (Get-Content -LiteralPath $errorFile -Raw) -notmatch 'Mock backend failure') {
+        -RedirectStandardOutput $outputFile -RedirectStandardError $errorFile
+    if ($process.ExitCode -eq 0 -or (Get-Content -LiteralPath $errorFile -Raw) -notmatch 'Mock backend failure' -or
+        (Get-Content -LiteralPath $outputFile -Raw) -notmatch 'Mock failure detail') {
         throw 'Backend failure was not reported.'
+    }
+
+    $controls.ServerOU.Text = 'STREAMS'
+    $encoded = New-BackendCommand (Get-RunArguments $true)
+    $process = Start-Process -FilePath $executable -Wait -PassThru `
+        -ArgumentList @('-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded) `
+        -RedirectStandardOutput $outputFile -RedirectStandardError $errorFile
+    $output = Get-Content -LiteralPath $outputFile -Raw
+    $errors = Get-Content -LiteralPath $errorFile -Raw
+    if ($process.ExitCode -ne 0 -or $errors -or $output -notmatch 'Mock host message' -or
+        $output -notmatch 'Mock warning' -or $output -notmatch 'Mock operation' -or
+        $output -notmatch 'Mock server') {
+        throw "Backend streams were not reported correctly. Output: $output Errors: $errors"
     }
     'GUI argument and backend tests passed.'
 }

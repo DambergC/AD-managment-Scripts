@@ -314,12 +314,17 @@ function New-BackendCommand($Arguments) {
     $data = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
     $command = @'
 $ErrorActionPreference = 'Stop'
-    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 try {
     $payload = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__PAYLOAD__')) | ConvertFrom-Json
     $parameters = @{}
     foreach ($property in $payload.Arguments.PSObject.Properties) { $parameters[$property.Name] = $property.Value }
-    & $payload.ScriptPath @parameters
+    & $payload.ScriptPath @parameters 3>&1 6>&1 | ForEach-Object {
+        if ($_ -is [System.Management.Automation.WarningRecord]) { "WARNING: $($_.Message)" }
+        elseif ($_ -is [System.Management.Automation.InformationRecord]) { $_.ToString() }
+        else { $_ }
+    }
     exit 0
 }
 catch {
