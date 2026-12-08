@@ -24,11 +24,19 @@ On Windows, start the separate launcher in an STA session:
 powershell.exe -STA -File .\Create-ADgroupAndGPO-GUI.ps1
 ```
 
-Keep the GUI script next to `Create-ADgroupAndGPO.ps1`. The same RSAT modules
-and AD permissions are required. Enter the single-OU parameters on the first
-tab, or select an existing JSON/XML jobs file on the second tab. Edit job files
-separately using the format below. The transcript path can be changed or
-cleared to disable it.
+Keep the GUI script and `ADGroupGpo.Configuration.ps1` next to
+`Create-ADgroupAndGPO.ps1`. The same RSAT modules and AD permissions are
+required. Enter the single-OU parameters on the first tab, or select an
+existing JSON/XML jobs file on the second tab to see a summary of its jobs.
+The transcript path can be changed or cleared to disable it.
+
+Use **Create / edit jobs** to create a configuration, open one, or edit the
+selected file. Add or remove rows for jobs and use **Save** or **Save as** to
+write JSON or XML. Blank optional fields use the defaults below. Saving selects
+the file on the JSON/XML tab; switch to that tab to run it. Unsaved editor
+changes are not run. Saving rewrites the file, so original formatting and XML
+comments are not preserved. The editor warns before discarding changes or
+overwriting an opened file changed externally.
 
 Select **Preview (WhatIf)** to inspect the proposed actions without changes,
 then **Apply changes** and confirm to run them. The backend runs in a separate

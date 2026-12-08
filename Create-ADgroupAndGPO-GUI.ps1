@@ -18,6 +18,11 @@ $backend = Join-Path $PSScriptRoot 'Create-ADgroupAndGPO.ps1'
 if (-not (Test-Path -LiteralPath $backend -PathType Leaf)) {
     throw "The backend script was not found: $backend"
 }
+$configurationHelpers = Join-Path $PSScriptRoot 'ADGroupGpo.Configuration.ps1'
+if (-not (Test-Path -LiteralPath $configurationHelpers -PathType Leaf)) {
+    throw "The configuration helper was not found: $configurationHelpers"
+}
+. $configurationHelpers
 
 Add-Type -AssemblyName PresentationFramework
 
@@ -58,11 +63,39 @@ Add-Type -AssemblyName PresentationFramework
       </TabItem>
       <TabItem Header="JSON / XML jobs">
         <StackPanel Margin="10">
-          <TextBlock Text="Choose a configuration file containing one or more jobs. Edit the file separately; see README.md for the format." TextWrapping="Wrap" Margin="0,0,0,10"/>
+          <TextBlock Text="Choose a configuration file to see its jobs. Run Preview or Apply using the saved file." TextWrapping="Wrap" Margin="0,0,0,6"/>
           <DockPanel>
             <Button Name="Browse" DockPanel.Dock="Right" Content="Browse..." Padding="12,3" Margin="8,0,0,0"/>
+            <Button Name="EditSelected" DockPanel.Dock="Right" Content="Edit selected" Padding="12,3" Margin="8,0,0,0"/>
             <TextBox Name="ConfigFile" VerticalContentAlignment="Center"/>
           </DockPanel>
+          <TextBox Name="ConfigSummary" Margin="0,8,0,0" Height="140" IsReadOnly="True" AcceptsReturn="True"
+                   TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Text="No file selected."/>
+        </StackPanel>
+      </TabItem>
+      <TabItem Header="Create / edit jobs">
+        <StackPanel Margin="10">
+          <TextBlock Text="Add one row per job. Computer OU and Group OU are required; blank optional fields use the defaults." TextWrapping="Wrap" Margin="0,0,0,5"/>
+          <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+            <Button Name="EditorNew" Content="New" Padding="10,3" Margin="0,0,5,0"/>
+            <Button Name="EditorOpen" Content="Open..." Padding="10,3" Margin="0,0,5,0"/>
+            <Button Name="EditorSave" Content="Save" Padding="10,3" Margin="0,0,5,0"/>
+            <Button Name="EditorSaveAs" Content="Save as..." Padding="10,3" Margin="0,0,15,0"/>
+            <Button Name="AddJob" Content="Add job" Padding="10,3" Margin="0,0,5,0"/>
+            <Button Name="RemoveJob" Content="Remove selected" Padding="10,3"/>
+          </StackPanel>
+          <TextBlock Name="EditorPath" Text="New configuration" TextTrimming="CharacterEllipsis" Margin="0,0,0,5"/>
+          <DataGrid Name="JobsGrid" Height="135" AutoGenerateColumns="False" CanUserAddRows="False"
+                    CanUserDeleteRows="False" SelectionMode="Single" HorizontalScrollBarVisibility="Auto">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Computer OU *" Binding="{Binding ServerOU, UpdateSourceTrigger=PropertyChanged}" Width="200"/>
+              <DataGridTextColumn Header="Group OU *" Binding="{Binding GroupOU, UpdateSourceTrigger=PropertyChanged}" Width="200"/>
+              <DataGridTextColumn Header="Local group" Binding="{Binding LocalGroup, UpdateSourceTrigger=PropertyChanged}" Width="140"/>
+              <DataGridTextColumn Header="Group template" Binding="{Binding GroupNameTemplate, UpdateSourceTrigger=PropertyChanged}" Width="200"/>
+              <DataGridTextColumn Header="GPO template" Binding="{Binding GpoNameTemplate, UpdateSourceTrigger=PropertyChanged}" Width="200"/>
+              <DataGridTextColumn Header="Repair computer" Binding="{Binding RepairServer, UpdateSourceTrigger=PropertyChanged}" Width="140"/>
+            </DataGrid.Columns>
+          </DataGrid>
         </StackPanel>
       </TabItem>
     </TabControl>
@@ -91,15 +124,98 @@ try { $window = [Windows.Markup.XamlReader]::Load($reader) }
 finally { $reader.Dispose() }
 $controls = @{}
 foreach ($name in @('Mode', 'ServerOU', 'GroupOU', 'LocalGroup', 'GroupTemplate', 'GpoTemplate',
-        'RepairServer', 'ConfigFile', 'Browse', 'LogFile', 'Output', 'Preview', 'Apply', 'Status')) {
+        'RepairServer', 'ConfigFile', 'Browse', 'ConfigSummary', 'EditSelected', 'JobsGrid',
+        'EditorPath', 'EditorNew', 'EditorOpen', 'EditorSave', 'EditorSaveAs', 'AddJob', 'RemoveJob',
+        'LogFile', 'Output', 'Preview', 'Apply', 'Status')) {
     $controls[$name] = $window.FindName($name)
 }
 $controls.LogFile.Text = Join-Path $PSScriptRoot 'Create-ServerAdminGpo.log'
 $state = @{ Process = $null; Directory = $null }
+$editor = @{
+    Jobs = New-Object 'System.Collections.ObjectModel.ObservableCollection[object]'
+    Path = $null
+    Hash = $null
+    Dirty = $false
+}
+$controls.JobsGrid.ItemsSource = $editor.Jobs
 
 function Show-ErrorMessage([string]$Message) {
     [System.Windows.MessageBox]::Show($window, $Message, 'AD groups and GPOs',
         [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Error) | Out-Null
+}
+
+function Update-ConfigSummary {
+    $path = $controls.ConfigFile.Text.Trim()
+    if (-not $path) {
+        $controls.ConfigSummary.Text = 'No file selected.'
+        return
+    }
+    try {
+        $jobs = @(Read-GuiJobConfiguration $path)
+        $controls.ConfigSummary.Text = Get-GuiJobSummary $jobs
+    }
+    catch { $controls.ConfigSummary.Text = "Cannot read configuration: $($_.Exception.Message)" }
+}
+
+function Confirm-DiscardEditorChanges {
+    if (-not $editor.Dirty) { return $true }
+    $answer = [System.Windows.MessageBox]::Show($window, 'Discard unsaved editor changes?',
+        'Unsaved changes', [System.Windows.MessageBoxButton]::YesNo, [System.Windows.MessageBoxImage]::Warning)
+    return ($answer -eq [System.Windows.MessageBoxResult]::Yes)
+}
+
+function Open-EditorFile([string]$Path) {
+    $resolvedPath = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).ProviderPath
+    $initialHash = (Get-FileHash -LiteralPath $resolvedPath -Algorithm SHA256).Hash
+    $jobs = @(Read-GuiJobConfiguration $resolvedPath)
+    $hash = (Get-FileHash -LiteralPath $resolvedPath -Algorithm SHA256).Hash
+    if ($initialHash -ne $hash) { throw 'The file changed while it was being read. Open it again.' }
+    if (-not (Confirm-DiscardEditorChanges)) { return }
+    $editor.Jobs.Clear()
+    foreach ($job in $jobs) { $editor.Jobs.Add($job) }
+    $editor.Path = $resolvedPath
+    $editor.Hash = $hash
+    $editor.Dirty = $false
+    $controls.EditorPath.Text = $resolvedPath
+    $controls.Mode.SelectedIndex = 2
+}
+
+function Save-EditorFile([bool]$SaveAs) {
+    $null = $controls.JobsGrid.CommitEdit([System.Windows.Controls.DataGridEditingUnit]::Cell, $true)
+    $null = $controls.JobsGrid.CommitEdit([System.Windows.Controls.DataGridEditingUnit]::Row, $true)
+    $path = $editor.Path
+    if ($SaveAs -or -not $path) {
+        $dialog = New-Object Microsoft.Win32.SaveFileDialog
+        $dialog.Filter = 'JSON files (*.json)|*.json|XML files (*.xml)|*.xml'
+        $dialog.DefaultExt = '.json'
+        $dialog.AddExtension = $true
+        $dialog.OverwritePrompt = $true
+        if ($path) {
+            $dialog.FileName = $path
+            if ([System.IO.Path]::GetExtension($path) -ieq '.xml') { $dialog.FilterIndex = 2 }
+        }
+        if (-not $dialog.ShowDialog($window)) { return }
+        $path = $dialog.FileName
+    }
+    $path = [System.IO.Path]::GetFullPath($path)
+    if ($editor.Path -and $path -ieq $editor.Path) {
+        $currentHash = if (Test-Path -LiteralPath $path -PathType Leaf) {
+            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+        } else { $null }
+        if ($currentHash -ne $editor.Hash) {
+            $answer = [System.Windows.MessageBox]::Show($window,
+                'This file changed or was removed since it was opened. Overwrite it?',
+                'File changed', [System.Windows.MessageBoxButton]::YesNo, [System.Windows.MessageBoxImage]::Warning)
+            if ($answer -ne [System.Windows.MessageBoxResult]::Yes) { return }
+        }
+    }
+    Save-GuiJobConfiguration $path $editor.Jobs
+    $editor.Path = $path
+    $editor.Hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    $editor.Dirty = $false
+    $controls.EditorPath.Text = $path
+    $controls.ConfigFile.Text = $path
+    Update-ConfigSummary
 }
 
 function Get-RunArguments([bool]$Preview) {
@@ -116,15 +232,17 @@ function Get-RunArguments([bool]$Preview) {
         $repair = $controls.RepairServer.Text.Trim()
         if ($repair) { $arguments.RepairServer = $repair }
     }
-    else {
+    elseif ($controls.Mode.SelectedIndex -eq 1) {
         $config = $controls.ConfigFile.Text.Trim()
         if (-not $config -or -not (Test-Path -LiteralPath $config -PathType Leaf)) {
             throw 'Select an existing JSON or XML configuration file.'
         }
         $extension = [System.IO.Path]::GetExtension($config)
         if ($extension -notin @('.json', '.xml')) { throw 'The configuration file must end in .json or .xml.' }
+        $null = @(Read-GuiJobConfiguration $config)
         $arguments.ConfigFile = (Resolve-Path -LiteralPath $config).ProviderPath
     }
+    else { throw 'Select the Single OU or JSON / XML jobs tab to run the script.' }
     if ($Preview) { $arguments.WhatIf = $true }
     return $arguments
 }
@@ -153,6 +271,7 @@ catch {
 
 function Start-Run([bool]$Preview) {
     try {
+        if ($controls.Mode.SelectedIndex -eq 1) { Update-ConfigSummary }
         $arguments = Get-RunArguments $Preview
         if (-not $Preview) {
             $answer = [System.Windows.MessageBox]::Show($window,
@@ -231,6 +350,48 @@ $controls.Browse.Add_Click({
     $dialog.Filter = 'Configuration files (*.json;*.xml)|*.json;*.xml|JSON files (*.json)|*.json|XML files (*.xml)|*.xml'
     if ($dialog.ShowDialog($window)) { $controls.ConfigFile.Text = $dialog.FileName }
 })
+$controls.ConfigFile.Add_TextChanged({ Update-ConfigSummary })
+$controls.EditSelected.Add_Click({
+    try { Open-EditorFile $controls.ConfigFile.Text.Trim() }
+    catch { Show-ErrorMessage $_.Exception.Message }
+})
+$controls.EditorNew.Add_Click({
+    if (-not (Confirm-DiscardEditorChanges)) { return }
+    $editor.Jobs.Clear()
+    $editor.Jobs.Add((New-GuiJob))
+    $editor.Path = $null
+    $editor.Hash = $null
+    $editor.Dirty = $false
+    $controls.EditorPath.Text = 'New configuration'
+})
+$controls.EditorOpen.Add_Click({
+    $dialog = New-Object Microsoft.Win32.OpenFileDialog
+    $dialog.Filter = 'Configuration files (*.json;*.xml)|*.json;*.xml|JSON files (*.json)|*.json|XML files (*.xml)|*.xml'
+    if ($dialog.ShowDialog($window)) {
+        try { Open-EditorFile $dialog.FileName }
+        catch { Show-ErrorMessage $_.Exception.Message }
+    }
+})
+$controls.EditorSave.Add_Click({
+    try { Save-EditorFile $false }
+    catch { Show-ErrorMessage $_.Exception.Message }
+})
+$controls.EditorSaveAs.Add_Click({
+    try { Save-EditorFile $true }
+    catch { Show-ErrorMessage $_.Exception.Message }
+})
+$controls.AddJob.Add_Click({
+    $editor.Jobs.Add((New-GuiJob))
+    $editor.Dirty = $true
+})
+$controls.RemoveJob.Add_Click({
+    if ($controls.JobsGrid.SelectedItem) {
+        $null = $editor.Jobs.Remove($controls.JobsGrid.SelectedItem)
+        $editor.Dirty = $true
+    }
+})
+$controls.JobsGrid.Add_BeginningEdit({ $editor.Dirty = $true })
+$editor.Jobs.Add((New-GuiJob))
 $controls.Preview.Add_Click({ Start-Run $true })
 $controls.Apply.Add_Click({ Start-Run $false })
 $window.Add_Closing({
@@ -239,5 +400,6 @@ $window.Add_Closing({
         $eventArgs.Cancel = $true
         Show-ErrorMessage 'Wait for the current operation to finish before closing the window.'
     }
+    elseif (-not (Confirm-DiscardEditorChanges)) { $eventArgs.Cancel = $true }
 })
 [void]$window.ShowDialog()
