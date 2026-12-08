@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $root 'ADGroupGpo.Configuration.ps1')
+. (Join-Path $root 'ADGroupGpo.Results.ps1')
 $path = Join-Path $root 'Create-ADgroupAndGPO-GUI.ps1'
 $tokens = $null
 $parseErrors = $null
@@ -53,6 +54,12 @@ if ($ServerOU -eq 'STREAMS') {
     Write-Warning 'Mock warning'
     $PSCmdlet.ShouldProcess('Mock server', 'Mock operation') | Out-Null
     return
+}
+if ($ServerOU -eq 'SWEDISH') {
+    Write-Host 'Datorer att kontrollera: 2'
+    Write-Warning "SRV1: Flera GPO:er heter 'Policy'."
+    $PSCmdlet.ShouldProcess('SRV1 (OU=Servers)', "Konfigurera 'Group' i lokala gruppen 'Users' via 'Policy'") | Out-Null
+    throw '1 server/dator(er) kunde inte konfigureras. Se varningarna ovan.'
 }
 if ($ServerOU -eq 'FAIL') {
     Write-Warning 'Mock failure detail'
@@ -158,6 +165,19 @@ if ($ServerOU -eq 'FAIL') {
         $output -notmatch 'Mock warning' -or $output -notmatch 'Mock operation' -or
         $output -notmatch 'Mock server') {
         throw "Backend streams were not reported correctly. Output: $output Errors: $errors"
+    }
+    $controls.ServerOU.Text = 'SWEDISH'
+    $encoded = New-BackendCommand (Get-RunArguments $true)
+    $process = Start-Process -FilePath $executable -Wait -PassThru `
+        -ArgumentList @('-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded) `
+        -RedirectStandardOutput $outputFile -RedirectStandardError $errorFile
+    $rows = @(Convert-GuiResultRows -Output (Get-Content -LiteralPath $outputFile -Raw) `
+        -Errors (Get-Content -LiteralPath $errorFile -Raw))
+    if ($process.ExitCode -eq 0 -or @($rows | Where-Object Message -eq 'Computers to check: 2').Count -ne 1 -or
+        @($rows | Where-Object { $_.Type -eq 'Warning' -and $_.Message -eq "SRV1: Multiple GPOs are named 'Policy'." }).Count -ne 1 -or
+        @($rows | Where-Object { $_.Type -eq 'Preview' -and $_.Message -match 'Configure.*local group' }).Count -ne 1 -or
+        @($rows | Where-Object { $_.Type -eq 'Error' -and $_.Message -match '1 computer\(s\) could not be configured' }).Count -ne 1) {
+        throw "Swedish backend streams were not converted to English rows: $($rows | Out-String)"
     }
     'GUI argument and backend tests passed.'
 }
