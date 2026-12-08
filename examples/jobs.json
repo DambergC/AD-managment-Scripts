@@ -1,15 +1,11 @@
-{
-  "Jobs": [
-    {
-      "ServerOU": "OU=Servers,DC=corp,DC=example,DC=com",
-      "GroupOU": "OU=AdminGroups,DC=corp,DC=example,DC=com"
-    },
-    {
-      "ServerOU": "OU=Workstations,DC=corp,DC=example,DC=com",
-      "GroupOU": "OU=AdminGroups,DC=corp,DC=example,DC=com",
-      "LocalGroup": "Remote Desktop Users",
-      "GroupNameTemplate": "SEC-{OUPath}{ServerName}-RDP",
-      "GpoNameTemplate": "LocalRDP-{OUPath}{ServerName}"
-    }
-  ]
+﻿{
+    "Jobs":  [
+                 {
+                     "ServerOU":  "OU=Workstations,DC=corp,DC=example,DC=com",
+                     "GroupOU":  "OU=AdminGroups,DC=corp,DC=example,DC=com",
+                     "LocalGroup":  "Remote Desktop Users",
+                     "GroupNameTemplate":  "SEC-{OUPath}{ServerName}-RDP",
+                     "GpoNameTemplate":  "LocalRDP-{OUPath}{ServerName}"
+                 }
+             ]
 }
