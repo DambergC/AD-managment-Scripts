@@ -16,6 +16,26 @@ controllers. It uses the domain's PDC emulator for AD, GPO and SYSVOL changes.
   GPOs, change their security filtering, and write to SYSVOL.
 - Run in the target AD domain. Review the plan with `-WhatIf` before applying.
 
+### WPF graphical interface
+
+On Windows, start the separate launcher in an STA session:
+
+```powershell
+powershell.exe -STA -File .\Create-ADgroupAndGPO-GUI.ps1
+```
+
+Keep the GUI script next to `Create-ADgroupAndGPO.ps1`. The same RSAT modules
+and AD permissions are required. Enter the single-OU parameters on the first
+tab, or select an existing JSON/XML jobs file on the second tab. Edit job files
+separately using the format below. The transcript path can be changed or
+cleared to disable it.
+
+Select **Preview (WhatIf)** to inspect the proposed actions without changes,
+then **Apply changes** and confirm to run them. The backend runs in a separate
+PowerShell process; the result appears when it finishes. Wait for the operation
+to finish before closing the window. Existing-object and repair limitations
+are the same as for the command-line script.
+
 ### Single OU
 
 ```powershell
