@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $root 'ADGroupGpo.Configuration.ps1')
 $path = Join-Path $root 'Create-ADgroupAndGPO-GUI.ps1'
 $tokens = $null
 $parseErrors = $null
@@ -11,7 +12,8 @@ $xamlMatch = [regex]::Match($source, "(?s)\[xml\]\`$xaml = @'\r?\n(.*?)\r?\n'@")
 if (-not $xamlMatch.Success) { throw 'XAML was not found.' }
 [xml]$xaml = $xamlMatch.Groups[1].Value
 foreach ($name in @('Mode', 'ServerOU', 'GroupOU', 'LocalGroup', 'GroupTemplate', 'GpoTemplate',
-        'RepairServer', 'ConfigFile', 'Browse', 'LogFile', 'Output', 'Preview', 'Apply', 'Status')) {
+        'RepairServer', 'ConfigFile', 'Browse', 'ConfigSummary', 'EditSelected', 'JobsGrid', 'EditorPath',
+        'EditorNew', 'EditorOpen', 'EditorSave', 'EditorSaveAs', 'AddJob', 'RemoveJob', 'LogFile', 'Output', 'Preview', 'Apply', 'Status')) {
     if (-not $xaml.SelectSingleNode("//*[@Name='$name']")) { throw "Missing XAML control $name." }
 }
 
@@ -79,6 +81,9 @@ if ($ServerOU -eq 'FAIL') { throw 'Mock backend failure' }
     $controls.ConfigFile.Text = Join-Path $temp 'missing.json'
     try { $null = Get-RunArguments $false; throw 'Missing config was accepted.' }
     catch { if ($_.Exception.Message -notmatch 'existing JSON or XML') { throw } }
+    $controls.Mode.SelectedIndex = 2
+    try { $null = Get-RunArguments $false; throw 'Editor tab was accepted as a run target.' }
+    catch { if ($_.Exception.Message -notmatch 'Select the Single OU') { throw } }
     $controls.Mode.SelectedIndex = 0
     $controls.ServerOU.Text = ''
     try { $null = Get-RunArguments $false; throw 'Empty OU was accepted.' }
