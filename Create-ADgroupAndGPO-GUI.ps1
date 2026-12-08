@@ -23,6 +23,11 @@ if (-not (Test-Path -LiteralPath $configurationHelpers -PathType Leaf)) {
     throw "The configuration helper was not found: $configurationHelpers"
 }
 . $configurationHelpers
+$ouPicker = Join-Path $PSScriptRoot 'ADGroupGpo.OuPicker.ps1'
+if (-not (Test-Path -LiteralPath $ouPicker -PathType Leaf)) {
+    throw "The OU picker was not found: $ouPicker"
+}
+. $ouPicker
 
 Add-Type -AssemblyName PresentationFramework
 
@@ -48,9 +53,15 @@ Add-Type -AssemblyName PresentationFramework
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
           <TextBlock Grid.Row="0" Text="Computer OU *" VerticalAlignment="Center"/>
-          <TextBox Name="ServerOU" Grid.Row="0" Grid.Column="1" Margin="0,3" ToolTip="OU DN or GUID"/>
+          <DockPanel Grid.Row="0" Grid.Column="1" Margin="0,3">
+            <Button Name="BrowseServerOU" DockPanel.Dock="Right" Content="Browse OUs..." Padding="8,2" Margin="8,0,0,0"/>
+            <TextBox Name="ServerOU" ToolTip="OU DN or GUID"/>
+          </DockPanel>
           <TextBlock Grid.Row="1" Text="Group OU *" VerticalAlignment="Center"/>
-          <TextBox Name="GroupOU" Grid.Row="1" Grid.Column="1" Margin="0,3" ToolTip="OU DN or GUID"/>
+          <DockPanel Grid.Row="1" Grid.Column="1" Margin="0,3">
+            <Button Name="BrowseGroupOU" DockPanel.Dock="Right" Content="Browse OUs..." Padding="8,2" Margin="8,0,0,0"/>
+            <TextBox Name="GroupOU" ToolTip="OU DN or GUID"/>
+          </DockPanel>
           <TextBlock Grid.Row="2" Text="Local group" VerticalAlignment="Center"/>
           <TextBox Name="LocalGroup" Grid.Row="2" Grid.Column="1" Margin="0,3" Text="Administrators"/>
           <TextBlock Grid.Row="3" Text="Group name template" VerticalAlignment="Center"/>
@@ -85,6 +96,11 @@ Add-Type -AssemblyName PresentationFramework
             <Button Name="RemoveJob" Content="Remove selected" Padding="10,3"/>
           </StackPanel>
           <TextBlock Name="EditorPath" Text="New configuration" TextTrimming="CharacterEllipsis" Margin="0,0,0,5"/>
+          <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+            <TextBlock Text="Selected job:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <Button Name="EditorBrowseServerOU" Content="Choose computer OU..." Padding="8,2" Margin="0,0,5,0"/>
+            <Button Name="EditorBrowseGroupOU" Content="Choose group OU..." Padding="8,2"/>
+          </StackPanel>
           <DataGrid Name="JobsGrid" Height="135" AutoGenerateColumns="False" CanUserAddRows="False"
                     CanUserDeleteRows="False" SelectionMode="Single" HorizontalScrollBarVisibility="Auto">
             <DataGrid.Columns>
@@ -123,7 +139,8 @@ $reader = New-Object System.Xml.XmlNodeReader $xaml
 try { $window = [Windows.Markup.XamlReader]::Load($reader) }
 finally { $reader.Dispose() }
 $controls = @{}
-foreach ($name in @('Mode', 'ServerOU', 'GroupOU', 'LocalGroup', 'GroupTemplate', 'GpoTemplate',
+foreach ($name in @('Mode', 'ServerOU', 'GroupOU', 'BrowseServerOU', 'BrowseGroupOU',
+        'EditorBrowseServerOU', 'EditorBrowseGroupOU', 'LocalGroup', 'GroupTemplate', 'GpoTemplate',
         'RepairServer', 'ConfigFile', 'Browse', 'ConfigSummary', 'EditSelected', 'JobsGrid',
         'EditorPath', 'EditorNew', 'EditorOpen', 'EditorSave', 'EditorSaveAs', 'AddJob', 'RemoveJob',
         'LogFile', 'Output', 'Preview', 'Apply', 'Status')) {
@@ -142,6 +159,21 @@ $controls.JobsGrid.ItemsSource = $editor.Jobs
 function Show-ErrorMessage([string]$Message) {
     [System.Windows.MessageBox]::Show($window, $Message, 'AD groups and GPOs',
         [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Error) | Out-Null
+}
+
+function Set-SelectedJobOu([string]$Field) {
+    $job = $controls.JobsGrid.SelectedItem
+    if (-not $job) { throw 'Select a job row before choosing an OU.' }
+    if (-not $controls.JobsGrid.CommitEdit([System.Windows.Controls.DataGridEditingUnit]::Cell, $true) -or
+        -not $controls.JobsGrid.CommitEdit([System.Windows.Controls.DataGridEditingUnit]::Row, $true)) {
+        throw 'Finish editing the job row before choosing an OU.'
+    }
+    $dn = Select-OrganizationalUnit $window
+    if ($dn) {
+        $job.$Field = $dn
+        $controls.JobsGrid.Items.Refresh()
+        $editor.Dirty = $true
+    }
 }
 
 function Update-ConfigSummary {
@@ -349,6 +381,28 @@ $controls.Browse.Add_Click({
     $dialog = New-Object Microsoft.Win32.OpenFileDialog
     $dialog.Filter = 'Configuration files (*.json;*.xml)|*.json;*.xml|JSON files (*.json)|*.json|XML files (*.xml)|*.xml'
     if ($dialog.ShowDialog($window)) { $controls.ConfigFile.Text = $dialog.FileName }
+})
+$controls.BrowseServerOU.Add_Click({
+    try {
+        $dn = Select-OrganizationalUnit $window
+        if ($dn) { $controls.ServerOU.Text = $dn }
+    }
+    catch { Show-ErrorMessage "Could not browse organizational units: $($_.Exception.Message)" }
+})
+$controls.BrowseGroupOU.Add_Click({
+    try {
+        $dn = Select-OrganizationalUnit $window
+        if ($dn) { $controls.GroupOU.Text = $dn }
+    }
+    catch { Show-ErrorMessage "Could not browse organizational units: $($_.Exception.Message)" }
+})
+$controls.EditorBrowseServerOU.Add_Click({
+    try { Set-SelectedJobOu 'ServerOU' }
+    catch { Show-ErrorMessage "Could not select the computer OU: $($_.Exception.Message)" }
+})
+$controls.EditorBrowseGroupOU.Add_Click({
+    try { Set-SelectedJobOu 'GroupOU' }
+    catch { Show-ErrorMessage "Could not select the group OU: $($_.Exception.Message)" }
 })
 $controls.ConfigFile.Add_TextChanged({ Update-ConfigSummary })
 $controls.EditSelected.Add_Click({
