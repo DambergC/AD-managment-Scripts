@@ -27,8 +27,8 @@ powershell.exe -STA -File .\Create-ADgroupAndGPO-GUI.ps1
 Keep the GUI script, `ADGroupGpo.Configuration.ps1` and
 `ADGroupGpo.OuPicker.ps1` next to `Create-ADgroupAndGPO.ps1`. The same RSAT
 modules and AD permissions are required. Enter the single-OU parameters on the
-first tab, or select an
-existing JSON/XML jobs file on the second tab to see a summary of its jobs.
+first tab, or select an existing JSON/XML jobs file on the second tab to see a
+summary of its jobs.
 The transcript path can be changed or cleared to disable it.
 
 Use **Create / edit jobs** to create a configuration, open one, or edit the
@@ -38,6 +38,16 @@ the file on the JSON/XML tab; switch to that tab to run it. Unsaved editor
 changes are not run. Saving rewrites the file, so original formatting and XML
 comments are not preserved. The editor warns before discarding changes or
 overwriting an opened file changed externally.
+
+The local-group fields on the Single OU and job-editor tabs provide editable
+dropdowns of common Windows Server groups. Select a suggestion or type another
+name; in the editor, activate the local-group cell to show the dropdown. A
+blank editor value defaults to Administrators.
+
+**Important:** Only Administrators, Remote Desktop Users and Users are
+identified by well-known SID. Other suggested and custom names are matched
+literally and created if missing. For localized servers, type the actual
+local group name or a separate group may be created instead.
 
 Use **Browse OUs** on the Single OU tab to select a computer or group OU from
 the current domain's tree. In the job editor, select a row and use **Choose

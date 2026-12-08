@@ -63,7 +63,12 @@ Add-Type -AssemblyName PresentationFramework
             <TextBox Name="GroupOU" ToolTip="OU DN or GUID"/>
           </DockPanel>
           <TextBlock Grid.Row="2" Text="Local group" VerticalAlignment="Center"/>
-          <TextBox Name="LocalGroup" Grid.Row="2" Grid.Column="1" Margin="0,3" Text="Administrators"/>
+          <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,3">
+            <ComboBox Name="LocalGroup" IsEditable="True" IsTextSearchEnabled="False" Text="Administrators"
+                      ItemsSource="{DynamicResource LocalGroupChoices}"
+                      ToolTip="Choose or type a name. Only Administrators, Remote Desktop Users and Users are targeted by SID."/>
+            <TextBlock Text="Only Administrators, Remote Desktop Users and Users use SIDs; other names are matched literally and created if missing." TextWrapping="Wrap" FontSize="11"/>
+          </StackPanel>
           <TextBlock Grid.Row="3" Text="Group name template" VerticalAlignment="Center"/>
           <TextBox Name="GroupTemplate" Grid.Row="3" Grid.Column="1" Margin="0,3" Text="SEC-{OUPath}{ServerName}-Admin"/>
           <TextBlock Grid.Row="4" Text="GPO name template" VerticalAlignment="Center"/>
@@ -87,6 +92,7 @@ Add-Type -AssemblyName PresentationFramework
       <TabItem Header="Create / edit jobs">
         <StackPanel Margin="10">
           <TextBlock Text="Add one row per job. Computer OU and Group OU are required; blank optional fields use the defaults." TextWrapping="Wrap" Margin="0,0,0,5"/>
+          <TextBlock Text="Other than Administrators, Remote Desktop Users and Users, local groups are matched by name and created if missing; check localized names." TextWrapping="Wrap" FontSize="11" Margin="0,0,0,5"/>
           <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
             <Button Name="EditorNew" Content="New" Padding="10,3" Margin="0,0,5,0"/>
             <Button Name="EditorOpen" Content="Open..." Padding="10,3" Margin="0,0,5,0"/>
@@ -106,7 +112,19 @@ Add-Type -AssemblyName PresentationFramework
             <DataGrid.Columns>
               <DataGridTextColumn Header="Computer OU *" Binding="{Binding ServerOU, UpdateSourceTrigger=PropertyChanged}" Width="200"/>
               <DataGridTextColumn Header="Group OU *" Binding="{Binding GroupOU, UpdateSourceTrigger=PropertyChanged}" Width="200"/>
-              <DataGridTextColumn Header="Local group" Binding="{Binding LocalGroup, UpdateSourceTrigger=PropertyChanged}" Width="140"/>
+              <DataGridTemplateColumn Header="Local group" Width="180">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate><TextBlock Text="{Binding LocalGroup}"/></DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+                <DataGridTemplateColumn.CellEditingTemplate>
+                  <DataTemplate>
+                    <ComboBox IsEditable="True" IsTextSearchEnabled="False"
+                              ItemsSource="{DynamicResource LocalGroupChoices}"
+                              Text="{Binding LocalGroup, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                              ToolTip="Choose or type a name. Only Administrators, Remote Desktop Users and Users are targeted by SID; other names are matched by name and created if absent."/>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellEditingTemplate>
+              </DataGridTemplateColumn>
               <DataGridTextColumn Header="Group template" Binding="{Binding GroupNameTemplate, UpdateSourceTrigger=PropertyChanged}" Width="200"/>
               <DataGridTextColumn Header="GPO template" Binding="{Binding GpoNameTemplate, UpdateSourceTrigger=PropertyChanged}" Width="200"/>
               <DataGridTextColumn Header="Repair computer" Binding="{Binding RepairServer, UpdateSourceTrigger=PropertyChanged}" Width="140"/>
@@ -138,6 +156,18 @@ Add-Type -AssemblyName PresentationFramework
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 try { $window = [Windows.Markup.XamlReader]::Load($reader) }
 finally { $reader.Dispose() }
+$window.Resources['LocalGroupChoices'] = [string[]]@(
+    'Administrators'
+    'Remote Desktop Users'
+    'Users'
+    'Backup Operators'
+    'Event Log Readers'
+    'Remote Management Users'
+    'Performance Monitor Users'
+    'Performance Log Users'
+    'Distributed COM Users'
+    'Hyper-V Administrators'
+)
 $controls = @{}
 foreach ($name in @('Mode', 'ServerOU', 'GroupOU', 'BrowseServerOU', 'BrowseGroupOU',
         'EditorBrowseServerOU', 'EditorBrowseGroupOU', 'LocalGroup', 'GroupTemplate', 'GpoTemplate',
