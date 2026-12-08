@@ -17,6 +17,19 @@ foreach ($name in @('Mode', 'ServerOU', 'GroupOU', 'BrowseServerOU', 'BrowseGrou
         'EditorNew', 'EditorOpen', 'EditorSave', 'EditorSaveAs', 'AddJob', 'RemoveJob', 'LogFile', 'Output', 'Preview', 'Apply', 'Status')) {
     if (-not $xaml.SelectSingleNode("//*[@Name='$name']")) { throw "Missing XAML control $name." }
 }
+$ns = New-Object System.Xml.XmlNamespaceManager($xaml.NameTable)
+$ns.AddNamespace('w', 'http://schemas.microsoft.com/winfx/2006/xaml/presentation')
+$directCombo = $xaml.SelectSingleNode("//w:ComboBox[@Name='LocalGroup']", $ns)
+$editorCombo = $xaml.SelectSingleNode("//w:DataGridTemplateColumn[@Header='Local group']//w:ComboBox", $ns)
+if (-not $directCombo -or -not $editorCombo -or $directCombo.IsEditable -ne 'True' -or
+    $editorCombo.IsEditable -ne 'True' -or $directCombo.ItemsSource -ne '{DynamicResource LocalGroupChoices}' -or
+    $editorCombo.ItemsSource -ne $directCombo.ItemsSource -or
+    $editorCombo.Text -notmatch 'Binding LocalGroup.*Mode=TwoWay' -or $directCombo.Text -ne 'Administrators') {
+    throw 'Local group fields must use editable dropdowns with the shared choices and two-way editor binding.'
+}
+foreach ($group in @('Administrators', 'Remote Desktop Users', 'Users', 'Backup Operators', 'Event Log Readers', 'Remote Management Users')) {
+    if (-not $source.Contains("'$group'")) { throw "Missing local group choice '$group'." }
+}
 
 foreach ($name in @('Get-RunArguments', 'New-BackendCommand')) {
     $definition = $ast.Find({
@@ -68,6 +81,28 @@ if ($ServerOU -eq 'FAIL') { throw 'Mock backend failure' }
     if ($result.ServerOU -ne $controls.ServerOU.Text -or $result.LocalGroup -ne 'Remote Desktop Users' -or
         $result.RepairServer -ne 'SRV01' -or -not $result.WhatIf -or $result.LogFile -ne '') {
         throw 'Direct preview arguments were not passed correctly.'
+    }
+    foreach ($group in @('Backup Operators', 'Custom Operators')) {
+        $controls.LocalGroup.Text = $group
+        $output = & $executable -NoProfile -NonInteractive -EncodedCommand (New-BackendCommand (Get-RunArguments $true))
+        if ($LASTEXITCODE -ne 0 -or ($output | ConvertFrom-Json).LocalGroup -ne $group) {
+            throw "Local group '$group' was not passed to the backend."
+        }
+    }
+
+    foreach ($extension in @('json', 'xml')) {
+        foreach ($group in @('Event Log Readers', 'Custom Operators', '')) {
+            $job = New-GuiJob
+            $job.ServerOU = 'OU=Servers,DC=example,DC=com'
+            $job.GroupOU = 'OU=Groups,DC=example,DC=com'
+            $job.LocalGroup = $group
+            $file = Join-Path $temp "group.$extension"
+            Save-GuiJobConfiguration $file @($job)
+            $loaded = @(Read-GuiJobConfiguration $file)
+            if ($loaded.Count -ne 1 -or $loaded[0].LocalGroup -ne $group) {
+                throw "Local group '$group' was not preserved in $extension."
+            }
+        }
     }
 
     $controls.Mode.SelectedIndex = 1
