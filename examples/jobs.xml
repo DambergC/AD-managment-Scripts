@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Configuration>
+  <Job>
+    <ServerOU>OU=Servers,DC=corp,DC=example,DC=com</ServerOU>
+    <GroupOU>OU=AdminGroups,DC=corp,DC=example,DC=com</GroupOU>
+  </Job>
+  <Job>
+    <ServerOU>OU=Workstations,DC=corp,DC=example,DC=com</ServerOU>
+    <GroupOU>OU=AdminGroups,DC=corp,DC=example,DC=com</GroupOU>
+    <LocalGroup>Remote Desktop Users</LocalGroup>
+    <GroupNameTemplate>SEC-{OUPath}{ServerName}-RDP</GroupNameTemplate>
+    <GpoNameTemplate>LocalRDP-{OUPath}{ServerName}</GpoNameTemplate>
+  </Job>
+</Configuration>
