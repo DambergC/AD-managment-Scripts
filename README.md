@@ -24,8 +24,9 @@ On Windows, start the separate launcher in an STA session:
 powershell.exe -STA -File .\Create-ADgroupAndGPO-GUI.ps1
 ```
 
-Keep the GUI script, `ADGroupGpo.Configuration.ps1` and
-`ADGroupGpo.OuPicker.ps1` next to `Create-ADgroupAndGPO.ps1`. The same RSAT
+Keep the GUI script, `ADGroupGpo.Configuration.ps1`,
+`ADGroupGpo.OuPicker.ps1` and `ADGroupGpo.Results.ps1` next to
+`Create-ADgroupAndGPO.ps1`. The same RSAT
 modules and AD permissions are required. Enter the single-OU parameters on the
 first tab, or select an existing JSON/XML jobs file on the second tab to see a
 summary of its jobs.
@@ -63,6 +64,12 @@ then **Apply changes** and confirm to run them. The backend runs in a separate
 PowerShell process; the result appears when it finishes. Wait for the operation
 to finish before closing the window. Existing-object and repair limitations
 are the same as for the command-line script.
+
+The result table wraps messages to fit the window and shows preview, warning
+and error rows. The GUI translates the script's messages to English; errors
+from Windows or AD modules retain their original language. A long result list
+may require vertical scrolling. The command-line script and transcript are
+unchanged.
 
 ### Single OU
 

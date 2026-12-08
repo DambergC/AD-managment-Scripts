@@ -28,6 +28,11 @@ if (-not (Test-Path -LiteralPath $ouPicker -PathType Leaf)) {
     throw "The OU picker was not found: $ouPicker"
 }
 . $ouPicker
+$resultHelpers = Join-Path $PSScriptRoot 'ADGroupGpo.Results.ps1'
+if (-not (Test-Path -LiteralPath $resultHelpers -PathType Leaf)) {
+    throw "The result helper was not found: $resultHelpers"
+}
+. $resultHelpers
 
 Add-Type -AssemblyName PresentationFramework
 
@@ -139,8 +144,19 @@ Add-Type -AssemblyName PresentationFramework
       <TextBox Name="LogFile" Grid.Column="1" ToolTip="Leave empty to disable the transcript. Preview never writes a transcript."/>
     </Grid>
     <GroupBox Grid.Row="3" Header="Result">
-      <TextBox Name="Output" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
-               VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" FontFamily="Consolas"/>
+      <DataGrid Name="Output" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False"
+                CanUserDeleteRows="False" CanUserResizeColumns="False"
+                CanUserSortColumns="False" HeadersVisibility="Column" HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto">
+        <DataGrid.Columns>
+          <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="75"/>
+          <DataGridTemplateColumn Header="Result" Width="*">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate><TextBlock Text="{Binding Message}" TextWrapping="Wrap" Margin="4,2"/></DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+        </DataGrid.Columns>
+      </DataGrid>
     </GroupBox>
     <DockPanel Grid.Row="4" Margin="0,10,0,0">
       <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
@@ -356,7 +372,7 @@ function Start-Run([bool]$Preview) {
         $state.Process = Start-Process -FilePath $executable -PassThru -WindowStyle Hidden `
             -ArgumentList @('-NoProfile', '-NonInteractive', '-EncodedCommand', $encodedCommand) `
             -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-        $controls.Output.Clear()
+        $controls.Output.ItemsSource = $null
         $controls.Status.Text = if ($Preview) { 'Preview running...' } else { 'Applying changes...' }
         $controls.Preview.IsEnabled = $false
         $controls.Apply.IsEnabled = $false
@@ -387,8 +403,7 @@ $timer.Add_Tick({
         $exitCode = $state.Process.ExitCode
         $output = Get-Content -LiteralPath (Join-Path $state.Directory 'stdout.txt') -Raw -Encoding UTF8
         $errors = Get-Content -LiteralPath (Join-Path $state.Directory 'stderr.txt') -Raw -Encoding UTF8
-        $controls.Output.Text = "$output"
-        if ($errors) { $controls.Output.AppendText("`r`nErrors:`r`n$errors") }
+        $controls.Output.ItemsSource = @(Convert-GuiResultRows -Output $output -Errors $errors)
         $controls.Status.Text = if ($exitCode -eq 0) { 'Completed.' } else { "Failed (exit code $exitCode). See result." }
         $resultRead = $true
     }
