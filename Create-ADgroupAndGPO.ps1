@@ -19,6 +19,8 @@ skipped by default. RepairServer processes only one computer and only
 finishes a matching, empty, unlinked managed GPO.
 
 All actions are written to a transcript log unless -WhatIf is used.
+Use ConfigFile to process multiple independently configured OUs and local
+groups from a JSON or XML file. See README.md for the file format.
 
 .PARAMETER ServerOU
 Distinguished name (or GUID) of the OU that contains the computer accounts.
@@ -26,6 +28,10 @@ Nested OUs are searched as well.
 
 .PARAMETER GroupOU
 Distinguished name (or GUID) of the OU where the security groups are created.
+
+.PARAMETER ConfigFile
+Path to a JSON or XML configuration file containing one or more jobs.
+Cannot be combined with the individual job parameters.
 
 .PARAMETER GroupNameTemplate
 Name template for the security groups. Must contain {ServerName} and may
@@ -90,18 +96,96 @@ Requires PowerShell 5.1+, the ActiveDirectory and GroupPolicy modules
 (RSAT), and permissions to create groups, create/link GPOs and write to
 SYSVOL. All changes are made against the PDC emulator.
 #>
-[CmdletBinding(SupportsShouldProcess)]
+[CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'Direct')]
 param(
-    [Parameter(Mandatory)] [string]$ServerOU,
-    [Parameter(Mandatory)] [string]$GroupOU,
+    [Parameter(Mandatory, ParameterSetName = 'Direct')] [string]$ServerOU,
+    [Parameter(Mandatory, ParameterSetName = 'Direct')] [string]$GroupOU,
+    [Parameter(Mandatory, ParameterSetName = 'Config')] [string]$ConfigFile,
+    [Parameter(ParameterSetName = 'Direct')]
     [string]$GroupNameTemplate = 'SEC-{OUPath}{ServerName}-Admin',
+    [Parameter(ParameterSetName = 'Direct')]
     [string]$GpoNameTemplate = 'LocalAdmin-{OUPath}{ServerName}',
+    [Parameter(ParameterSetName = 'Direct')]
     [string]$LocalGroup = 'Administrators',
+    [Parameter(ParameterSetName = 'Direct')]
     [string]$RepairServer,
     [string]$LogFile = "$PSScriptRoot\Create-ServerAdminGpo.log"
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Read-JobConfiguration([string]$Path) {
+    $resolvedPath = (Resolve-Path -LiteralPath $Path).ProviderPath
+    switch ([System.IO.Path]::GetExtension($resolvedPath).ToLowerInvariant()) {
+        '.json' {
+            $config = Get-Content -LiteralPath $resolvedPath -Raw | ConvertFrom-Json
+            if ($null -eq $config -or $config -is [array] -or
+                @($config.PSObject.Properties.Name).Count -ne 1 -or
+                $config.PSObject.Properties.Name -ne 'Jobs' -or
+                $config.Jobs -isnot [array]) {
+                throw 'JSON must contain only a Jobs array.'
+            }
+            $jobs = @($config.Jobs)
+        }
+        '.xml' {
+            $settings = New-Object System.Xml.XmlReaderSettings
+            $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+            $settings.XmlResolver = $null
+            $reader = [System.Xml.XmlReader]::Create($resolvedPath, $settings)
+            try {
+                $xml = New-Object System.Xml.XmlDocument
+                $xml.XmlResolver = $null
+                $xml.Load($reader)
+            }
+            finally { $reader.Dispose() }
+            $root = $xml.DocumentElement
+            if ($root.Name -ne 'Configuration' -or $root.Attributes.Count -or
+                @($root.ChildNodes | Where-Object { $_.NodeType -eq 'Element' -and $_.Name -ne 'Job' }).Count) {
+                throw 'XML must contain a Configuration root with Job elements.'
+            }
+            $jobs = @(
+                foreach ($node in $root.SelectNodes('Job')) {
+                    if ($node.Attributes.Count) { throw 'Job attributes are not supported.' }
+                    $job = @{}
+                    foreach ($field in $node.ChildNodes) {
+                        if ($field.NodeType -ne 'Element') { continue }
+                        if ($field.Attributes.Count -or $field.SelectSingleNode('*') -or $job.ContainsKey($field.Name)) {
+                            throw "Invalid or duplicate XML job field '$($field.Name)'."
+                        }
+                        $job[$field.Name] = $field.InnerText
+                    }
+                    [pscustomobject]$job
+                }
+            )
+        }
+        default { throw "ConfigFile must have a .json or .xml extension: '$Path'." }
+    }
+
+    if (-not $jobs.Count) { throw 'Configuration must contain at least one job.' }
+    $allowed = @('ServerOU', 'GroupOU', 'GroupNameTemplate', 'GpoNameTemplate', 'LocalGroup', 'RepairServer')
+    foreach ($job in $jobs) {
+        if ($null -eq $job -or $job -isnot [pscustomobject]) {
+            throw 'Each job must be an object.'
+        }
+        foreach ($property in $job.PSObject.Properties) {
+            if ($property.Name -notin $allowed -or $property.Value -isnot [string] -or
+                [string]::IsNullOrWhiteSpace($property.Value)) {
+                throw "Invalid job field '$($property.Name)'; fields must be recognized, non-empty strings."
+            }
+        }
+        foreach ($required in @('ServerOU', 'GroupOU')) {
+            if (-not $job.PSObject.Properties[$required]) { throw "Job is missing '$required'." }
+        }
+        @{
+            ServerOU          = $job.ServerOU.Trim()
+            GroupOU           = $job.GroupOU.Trim()
+            GroupNameTemplate = if ($job.GroupNameTemplate) { $job.GroupNameTemplate } else { 'SEC-{OUPath}{ServerName}-Admin' }
+            GpoNameTemplate   = if ($job.GpoNameTemplate) { $job.GpoNameTemplate } else { 'LocalAdmin-{OUPath}{ServerName}' }
+            LocalGroup        = if ($job.LocalGroup) { $job.LocalGroup.Trim() } else { 'Administrators' }
+            RepairServer      = if ($job.RepairServer) { $job.RepairServer.Trim() } else { $null }
+        }
+    }
+}
 
 function Get-ParentDn([string]$Dn) {
     # Do not split at escaped commas in a relative distinguished name.
@@ -194,33 +278,31 @@ function Set-LocalGroupPreference($Files, $Group) {
     }
 }
 
-foreach ($template in @($GroupNameTemplate, $GpoNameTemplate)) {
-    if (-not $template.Contains('{ServerName}') -or
-        $template.Replace('{ServerName}', '').Replace('{OUPath}', '') -match '[{}]') {
-        throw "Ogiltig namnmall '$template'. Anvand {ServerName} och valfritt {OUPath}."
-    }
+if ($PSCmdlet.ParameterSetName -eq 'Config') {
+    $jobs = @(Read-JobConfiguration $ConfigFile)
+}
+else {
+    $jobs = @(@{
+        ServerOU = $ServerOU; GroupOU = $GroupOU
+        GroupNameTemplate = $GroupNameTemplate; GpoNameTemplate = $GpoNameTemplate
+        LocalGroup = $LocalGroup; RepairServer = $RepairServer
+    })
 }
 
-$LocalGroup = $LocalGroup.Trim()
-if (-not $LocalGroup) {
-    throw 'LocalGroup far inte vara tomt.'
-}
-# Built-in groups are targeted by well-known SID; anything else is treated
-# as a custom local group that the GPO creates on the computer if missing.
 $builtinLocalGroups = @{
     'Administrators'       = 'S-1-5-32-544'
     'Remote Desktop Users' = 'S-1-5-32-555'
     'Users'                = 'S-1-5-32-545'
 }
-$builtinName = @($builtinLocalGroups.Keys) -ieq $LocalGroup | Select-Object -First 1
-if ($builtinName) {
-    $LocalGroup = $builtinName
-    $localGroupXmlName = "$LocalGroup (built-in)"
-    $localGroupSid = $builtinLocalGroups[$LocalGroup]
-}
-else {
-    $localGroupXmlName = $LocalGroup
-    $localGroupSid = $null
+foreach ($job in $jobs) {
+    foreach ($template in @($job.GroupNameTemplate, $job.GpoNameTemplate)) {
+        if (-not $template.Contains('{ServerName}') -or
+            $template.Replace('{ServerName}', '').Replace('{OUPath}', '') -match '[{}]') {
+            throw "Ogiltig namnmall '$template'. Anvand {ServerName} och valfritt {OUPath}."
+        }
+    }
+    $job.LocalGroup = $job.LocalGroup.Trim()
+    if (-not $job.LocalGroup) { throw 'LocalGroup far inte vara tomt.' }
 }
 
 $transcriptStarted = $false
@@ -237,52 +319,61 @@ try {
     $domain = Get-ADDomain
     $dc = $domain.PDCEmulator
     $gp = @{ Domain = $domain.DNSRoot; Server = $dc }
-    $rootDn = (Get-ADOrganizationalUnit -Identity $ServerOU -Server $dc).DistinguishedName
-    $groupDn = (Get-ADOrganizationalUnit -Identity $GroupOU -Server $dc).DistinguishedName
     $authenticatedUsers = (
         [System.Security.Principal.SecurityIdentifier]'S-1-5-11'
     ).Translate([System.Security.Principal.NTAccount]).Value
 
-    $ous = @{}
-    Get-ADOrganizationalUnit -SearchBase $rootDn -SearchScope Subtree `
-        -Filter * -Server $dc | ForEach-Object { $ous[$_.DistinguishedName] = $_.Name }
-
-    $groups = @{}
-    Get-ADGroup -SearchBase $groupDn -SearchScope OneLevel -Filter * `
-        -Server $dc | ForEach-Object { $groups[$_.Name] = $_ }
-
     $gpos = @{}
     Get-GPO -All @gp | ForEach-Object { $gpos[$_.DisplayName] += @($_) }
 
-    $servers = @(Get-ADComputer -SearchBase $rootDn -SearchScope Subtree -Server $dc `
-        -LDAPFilter '(&(!(primaryGroupID=516))(!(primaryGroupID=521))(!(userAccountControl:1.2.840.113556.1.4.803:=8192)))')
-
     $plan = @(
-        foreach ($server in $servers) {
-            $parent = Get-ParentDn $server.DistinguishedName
-            $ouDn = $parent
-            $segments = @()
-            while ($parent -ne $rootDn) {
-                if (-not $ous.ContainsKey($parent)) {
-                    throw "Datorn '$($server.Name)' ligger inte direkt i ett OU under '$ServerOU'."
+        foreach ($job in $jobs) {
+            $rootDn = (Get-ADOrganizationalUnit -Identity $job.ServerOU -Server $dc).DistinguishedName
+            $groupDn = (Get-ADOrganizationalUnit -Identity $job.GroupOU -Server $dc).DistinguishedName
+            $ous = @{}
+            Get-ADOrganizationalUnit -SearchBase $rootDn -SearchScope Subtree `
+                -Filter * -Server $dc | ForEach-Object { $ous[$_.DistinguishedName] = $_.Name }
+            $groups = @{}
+            Get-ADGroup -SearchBase $groupDn -SearchScope OneLevel -Filter * `
+                -Server $dc | ForEach-Object { $groups[$_.Name] = $_ }
+            $servers = @(Get-ADComputer -SearchBase $rootDn -SearchScope Subtree -Server $dc `
+                -LDAPFilter '(&(!(primaryGroupID=516))(!(primaryGroupID=521))(!(userAccountControl:1.2.840.113556.1.4.803:=8192)))')
+            if ($job.RepairServer) {
+                $servers = @($servers | Where-Object { $_.Name -eq $job.RepairServer })
+                if ($servers.Count -ne 1) {
+                    throw "Hittade inte exakt en server med namnet '$($job.RepairServer)'."
                 }
-                $segment = ($ous[$parent] -replace '[^\p{L}\p{N}._-]+', '-').Trim('-')
-                if (-not $segment) {
-                    throw "OU '$($ous[$parent])' kan inte anvandas i namnstandarden."
-                }
-                $segments = @($segment) + $segments
-                $parent = Get-ParentDn $parent
             }
+            foreach ($server in $servers) {
+                $parent = Get-ParentDn $server.DistinguishedName
+                $ouDn = $parent
+                $segments = @()
+                while ($parent -ne $rootDn) {
+                    if (-not $ous.ContainsKey($parent)) {
+                        throw "Datorn '$($server.Name)' ligger inte direkt i ett OU under '$($job.ServerOU)'."
+                    }
+                    $segment = ($ous[$parent] -replace '[^\p{L}\p{N}._-]+', '-').Trim('-')
+                    if (-not $segment) {
+                        throw "OU '$($ous[$parent])' kan inte anvandas i namnstandarden."
+                    }
+                    $segments = @($segment) + $segments
+                    $parent = Get-ParentDn $parent
+                }
 
-            $ouPath = ''
-            if ($segments.Count) { $ouPath = ($segments -join '-') + '-' }
-            [pscustomobject]@{
-                Server    = $server
-                OuDn      = $ouDn
-                GroupName = Get-FormattedName -Template $GroupNameTemplate `
-                    -ServerName $server.Name -OUPath $ouPath
-                GpoName   = Get-FormattedName -Template $GpoNameTemplate `
-                    -ServerName $server.Name -OUPath $ouPath
+                $ouPath = ''
+                if ($segments.Count) { $ouPath = ($segments -join '-') + '-' }
+                [pscustomobject]@{
+                    Server       = $server
+                    OuDn         = $ouDn
+                    GroupName    = Get-FormattedName -Template $job.GroupNameTemplate `
+                        -ServerName $server.Name -OUPath $ouPath
+                    GpoName      = Get-FormattedName -Template $job.GpoNameTemplate `
+                        -ServerName $server.Name -OUPath $ouPath
+                    GroupDn      = $groupDn
+                    Groups       = $groups
+                    LocalGroup   = $job.LocalGroup
+                    RepairServer = $job.RepairServer
+                }
             }
         }
     )
@@ -294,21 +385,28 @@ try {
         }
     }
 
-    if ($RepairServer) {
-        $plan = @($plan | Where-Object { $_.Server.Name -eq $RepairServer })
-        if ($plan.Count -ne 1) {
-            throw "Hittade inte exakt en server med namnet '$RepairServer'."
-        }
-    }
     Write-Host "Datorer att kontrollera: $($plan.Count)"
 
     $errors = 0
     foreach ($entry in $plan) {
         $server = $entry.Server
+        $groupDn = $entry.GroupDn
+        $LocalGroup = $entry.LocalGroup
+        $RepairServer = $entry.RepairServer
+        $builtinName = @($builtinLocalGroups.Keys) -ieq $LocalGroup | Select-Object -First 1
+        if ($builtinName) {
+            $LocalGroup = $builtinName
+            $localGroupXmlName = "$LocalGroup (built-in)"
+            $localGroupSid = $builtinLocalGroups[$LocalGroup]
+        }
+        else {
+            $localGroupXmlName = $LocalGroup
+            $localGroupSid = $null
+        }
         $name = $server.Name
         $groupName = $entry.GroupName
         $gpoName = $entry.GpoName
-        $group = $groups[$groupName]
+        $group = $entry.Groups[$groupName]
         $matchesGpo = @($gpos[$gpoName] | Where-Object { $_ })
         $marker = "Managed by Create-ServerAdminGpo.ps1; Computer=$($server.ObjectGUID)"
 

@@ -1,1 +1,84 @@
-# AD-managment-Scripts
+# AD management scripts
+
+## Create-ADgroupAndGPO.ps1
+
+Creates one global AD security group and one GPO per computer. Each GPO adds
+its AD group to a local group using Group Policy Preferences, links to the
+computer's immediate OU, and is security-filtered to that computer. The
+script searches the specified server OU recursively and excludes domain
+controllers. It uses the domain's PDC emulator for AD, GPO and SYSVOL changes.
+
+### Requirements
+
+- Windows PowerShell 5.1 or later with the ActiveDirectory and GroupPolicy
+  modules (RSAT).
+- Permissions to read the relevant OUs and create groups, create and link
+  GPOs, change their security filtering, and write to SYSVOL.
+- Run in the target AD domain. Review the plan with `-WhatIf` before applying.
+
+### Single OU
+
+```powershell
+.\Create-ADgroupAndGPO.ps1 `
+  -ServerOU 'OU=Servers,DC=corp,DC=example,DC=com' `
+  -GroupOU 'OU=AdminGroups,DC=corp,DC=example,DC=com' -WhatIf
+```
+
+Remove `-WhatIf` to make changes. `ServerOU` and `GroupOU` accept an OU
+distinguished name or GUID. Optional `-LocalGroup`, `-GroupNameTemplate`,
+and `-GpoNameTemplate` override the defaults described below.
+
+### Multiple OUs or settings
+
+Copy and edit [examples/jobs.json](examples/jobs.json) or
+[examples/jobs.xml](examples/jobs.xml); use one `Job` per combination of
+source OU, destination group OU and local group. The examples describe the
+same two jobs. Run either format:
+
+```powershell
+.\Create-ADgroupAndGPO.ps1 -ConfigFile .\examples\jobs.json -WhatIf
+.\Create-ADgroupAndGPO.ps1 -ConfigFile .\examples\jobs.xml -WhatIf
+```
+
+Remove `-WhatIf` to apply the selected file. JSON must have a top-level
+`Jobs` array; XML uses a `Configuration` root with `Job` children and
+plain-text field elements. All field values must be non-empty strings.
+`ConfigFile` cannot be combined with the individual job parameters.
+
+| Field | Description | Default |
+| --- | --- | --- |
+| `ServerOU` | Source OU DN or GUID, including nested OUs | Required |
+| `GroupOU` | OU DN or GUID for new security groups | Required |
+| `LocalGroup` | Local group to receive the AD group | `Administrators` |
+| `GroupNameTemplate` | AD group name template | `SEC-{OUPath}{ServerName}-Admin` |
+| `GpoNameTemplate` | GPO name template | `LocalAdmin-{OUPath}{ServerName}` |
+| `RepairServer` | Process only this computer in this job | Not set |
+
+Both templates must contain `{ServerName}` and may contain `{OUPath}`, the
+sanitized nested OU names relative to `ServerOU`, followed by a hyphen when
+nonempty. Choose distinct templates when jobs overlap or target multiple local
+groups on the same computers: duplicate generated group or GPO names across
+the entire plan are rejected before changes are made. AD group names may not
+exceed 64 characters. An appropriate SAM account name is generated when the
+group name cannot be used directly.
+
+`Administrators`, `Remote Desktop Users` and `Users` use well-known SIDs, so
+they work on localized Windows installations. Other `LocalGroup` values name
+a custom local group that the preference creates if missing.
+
+### Existing objects, repair and logging
+
+When both the named group and GPO already exist, the script skips the computer;
+it does not reconcile existing objects or verify that they match the requested
+settings. If only a GPO exists, it must be managed by this script, empty and
+unlinked before the script will finish it. Existing groups must be global
+security groups. Review warnings and partially created objects before retrying.
+
+For a specific computer, use `-RepairServer 'SRV01'` in single-OU mode, or
+set `RepairServer` in a job. Repair requires the group and matching managed,
+empty, unlinked GPO to exist and only processes that computer.
+
+By default a transcript is appended to `Create-ServerAdminGpo.log` next to the
+script. Use `-LogFile 'C:\Logs\gpo.log'` to change it, or `-LogFile ''` to
+disable logging. `-WhatIf` does not start a transcript or make changes, but
+still reads AD and checks the plan.
