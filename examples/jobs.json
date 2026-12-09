@@ -1,7 +1,7 @@
 ﻿{
     "Jobs":  [
                  {
-                     "ServerOU":  "OU=DEV,OU=Servers,OU=hogwart,DC=corp,DC=hogwart,DC=org",
+                     "ServerOU":  "OU=Servers,OU=hogwart,DC=corp,DC=hogwart,DC=org",
                      "GroupOU":  "OU=Security Groups,OU=hogwart,DC=corp,DC=hogwart,DC=org",
                      "LocalGroup":  "Remote Desktop Users",
                      "GroupNameTemplate":  "SEC-{OUPath}{ServerName}-RDP",
